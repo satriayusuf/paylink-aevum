@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PayLink — Payment links with escrow on Aevum testnet</title>
+<style>
+  :root { --bg:#0f1115; --card:#171a21; --line:#262b36; --txt:#e8eaf0; --mut:#9aa3b2; --acc:#5eead4; --warn:#fbbf24; --bad:#f87171; --ok:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); }
+  .wrap { max-width:760px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:26px; margin:8px 0 4px; }
+  p.sub { color:var(--mut); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin:14px 0; }
+  .card h2 { font-size:17px; margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:10px 0 4px; }
+  input, textarea { width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:#0f1218; color:var(--txt); font-size:15px; }
+  button { padding:10px 16px; border-radius:9px; border:0; background:var(--acc); color:#06251f; font-weight:700; font-size:15px; cursor:pointer; margin:6px 6px 0 0; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--txt); }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:140px; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:6px 12px; font-size:14px; }
+  .kv b { color:var(--mut); font-weight:600; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:700; }
+  .pill.Open { background:#1e3a5f; color:#93c5fd; } .pill.Paid { background:#4a3200; color:var(--warn); }
+  .pill.Released { background:#052e22; color:var(--ok); } .pill.Refunded { background:#3b1d3f; color:#e879f9; }
+  .pill.Expired,.pill.Cancelled { background:#2a2d34; color:var(--mut); }
+  .mono { font-family:ui-monospace,Menlo,monospace; font-size:12.5px; word-break:break-all; }
+  .mut { color:var(--mut); font-size:13px; }
+  #log { white-space:pre-wrap; font-size:13px; background:#0b0e13; border:1px solid var(--line); border-radius:10px; padding:12px; max-height:220px; overflow:auto; }
+  a { color:var(--acc); }
+  .foot { color:var(--mut); font-size:13px; margin-top:26px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔗 PayLink</h1>
+  <p class="sub">Payment link stablecoin dengan escrow &amp; perlindungan pembeli — di Aevum testnet (QDay) pakai tUSD8. Buat link, dibayar, dana ditahan escrow sampai pembeli konfirmasi terima.</p>
+
+  <div class="card">
+    <h2>Wallet &amp; jaringan</h2>
+    <div class="kv">
+      <b>Status</b><span id="netStatus">Belum terhubung</span>
+      <b>Akun</b><span id="account" class="mono">—</span>
+      <b>PayLink</b><span id="paylinkAddr" class="mono">—</span>
+      <b>tUSD8</b><span id="tokenAddr" class="mono">—</span>
+    </div>
+    <button id="connectBtn">Connect wallet</button>
+    <button id="switchBtn" class="ghost">Tambah / pindah ke Aevum testnet</button>
+    <p class="mut">Butuh tQDAY (gas) + tUSD8 (test): faucet web di faucet.qday.info, atau /faucet di Discord QDay. PayLink address diisi di bawah (atau via <span class="mono">?paylink=0x…</span>).</p>
+  </div>
+
+  <div class="card">
+    <h2>1 · Buat payment link (merchant)</h2>
+    <label>Penerima dana (payee) — default: wallet kamu</label>
+    <input id="payee" placeholder="0x…">
+    <div class="row">
+      <div><label>Jumlah (tUSD8)</label><input id="amount" type="number" min="0" step="0.000001" value="50"></div>
+      <div><label>Berlaku (hari)</label><input id="days" type="number" min="1" value="7"></div>
+    </div>
+    <label>Memo</label>
+    <input id="memo" value="Logo design — 50 tUSD8">
+    <button id="createBtn">Buat invoice</button>
+    <div id="createOut" style="margin-top:12px"></div>
+  </div>
+
+  <div class="card">
+    <h2>2 · Bayar / kelola invoice</h2>
+    <label>Invoice ID</label>
+    <input id="invoiceId" placeholder="0x…">
+    <button id="loadBtn">Muat invoice</button>
+    <div id="invOut" style="margin-top:12px"></div>
+    <div id="actions" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div id="log">Siap.\n</div>
+  </div>
+
+  <p class="foot">PayLink — Aevum Builder Challenge #1 (QDay). Escrow 3 hari untuk konfirmasi pembeli, refund 2 hari bila merchant diam. Kontrak: <a href="https://github.com/qday-io/aevum-starter-kit" target="_blank" rel="noopener">terinspirasi konsep Aevum Starter Kit (MIT)</a>, kode ditulis dari nol untuk proyek ini. Repo &amp; README: lihat submission.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.17.0/dist/ethers.umd.min.js"></script>
+<script src="paylink-abi.js"></script>
+<script>
+// ---- config: isi PAYLINK_ADDRESS setelah deploy ke Aevum testnet ----
+const AEVUM_CHAIN_ID = 44005n;
+const AEVUM_RPC = "https://rpc-test.qday.info";
+const AEVUM_EXPLORER = "https://explorer-test.qday.info";
+const TUSD8 = "0x456569838f1d43009A91ebA4263147Afd7233483"; // tUSD8 resmi Aevum testnet
+const ERC20_ABI = ["function approve(address spender,uint256 amount) returns (bool)","function allowance(address o,address s) view returns (uint256)","function balanceOf(address a) view returns (uint256)","function decimals() view returns (uint8)"];
+const STATUS = ["None","Open","Paid","Released","Refunded","Expired","Cancelled"];
+const CONFIRM_WINDOW = 3*24*3600, REFUND_WINDOW = 2*24*3600;
+
+const qs = new URLSearchParams(location.search);
+let PAYLINK = qs.get("paylink") || "0x0000000000000000000000000000000000000000"; // TODO: isi alamat deploy Aevum
+let provider, signer, account, paylink, token;
+
+const $ = (id) => document.getElementById(id);
+const log = (m) => { $("log").textContent += m + "\n"; $("log").scrollTop = 1e9; };
+const fmt = (v) => (Number(v)/1e6).toLocaleString("en-US", {maximumFractionDigits:6});
+const nowSec = () => Math.floor(Date.now()/1000);
+
+async function refreshNet() {
+  $("paylinkAddr").textContent = PAYLINK;
+  $("tokenAddr").textContent = TUSD8;
+  if (!window.ethereum) { $("netStatus").textContent = "MetaMask / wallet tidak ditemukan"; return; }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  try {
+    const net = await provider.getNetwork();
+    $("netStatus").textContent = `Chain ${net.chainId}` + (net.chainId === AEVUM_CHAIN_ID ? " — Aevum testnet ✓" : " — bukan Aevum (pindah dulu)");
+  } catch { $("netStatus").textContent = "Belum terhubung"; }
+}
+
+$("connectBtn").onclick = async () => {
+  if (!window.ethereum) return alert("Pasang MetaMask / Rabby dulu.");
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  signer = await provider.getSigner();
+  account = await signer.getAddress();
+  $("account").textContent = account;
+  paylink = new ethers.Contract(PAYLINK, window.PAYLINK_ABI, signer);
+  token = new ethers.Contract(TUSD8, ERC20_ABI, signer);
+  $("payee").value = account;
+  log("Terhubung: " + account);
+  await refreshNet();
+};
+
+$("switchBtn").onclick = async () => {
+  if (!window.ethereum) return alert("Pasang MetaMask / Rabby dulu.");
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xABE5" }] });
+  } catch (e) {
+    if (e.code === 4902) {
+      await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: "0xABE5", chainName: "Aevum Testnet (QDay)", nativeCurrency: { name: "tQDAY", symbol: "tQDAY", decimals: 18 }, rpcUrls: [AEVUM_RPC], blockExplorerUrls: [AEVUM_EXPLORER] }] });
+    } else throw e;
+  }
+  await refreshNet();
+};
+
+$("createBtn").onclick = async () => {
+  if (!signer) return alert("Connect wallet dulu.");
+  const payee = $("payee").value.trim() || account;
+  const amount = ethers.parseUnits($("amount").value || "0", 6);
+  const deadline = nowSec() + Number($("days").value || 7) * 86400;
+  const memo = $("memo").value;
+  log(`Membuat invoice ${fmt(amount)} tUSD8 → ${payee} …`);
+  const tx = await paylink.createInvoice(payee, amount, deadline, memo);
+  const rc = await tx.wait();
+  const ev = rc.logs.map(l => { try { return paylink.interface.parseLog(l); } catch { return null; } }).find(e => e?.name === "InvoiceCreated");
+  const id = ev.args.invoiceId;
+  $("createOut").innerHTML = `Invoice dibuat: <span class="mono">${id}</span><br>Link bayar: <a href="${location.pathname}?invoice=${id}&paylink=${PAYLINK}">${location.origin}${location.pathname}?invoice=${id}</a><br>Tx: <a href="${AEVUM_EXPLORER}/tx/${tx.hash}" target="_blank" rel="noopener">${tx.hash.slice(0,18)}…</a>`;
+  $("invoiceId").value = id;
+  log("Invoice: " + id + " (tx " + tx.hash + ")");
+  loadInvoice();
+};
+
+async function loadInvoice() {
+  const id = $("invoiceId").value.trim();
+  if (!id) return alert("Isi Invoice ID dulu.");
+  const read = paylink || new ethers.Contract(PAYLINK, window.PAYLINK_ABI, new ethers.JsonRpcProvider(AEVUM_RPC));
+  let inv;
+  try { inv = await read.getInvoice(id); } catch { $("invOut").innerHTML = "Invoice tidak ditemukan."; return; }
+  const st = STATUS[Number(inv.status)];
+  const left = Number(inv.deadline) - nowSec();
+  $("invOut").innerHTML = `<div class="kv">
+    <b>Status</b><span><span class="pill ${st}">${st}</span></span>
+    <b>Merchant</b><span class="mono">${inv.creator}</span>
+    <b>Payee</b><span class="mono">${inv.payee}</span>
+    <b>Payer</b><span class="mono">${inv.payer === ethers.ZeroAddress ? "— (belum dibayar)" : inv.payer}</span>
+    <b>Jumlah</b><span>${fmt(inv.amount)} tUSD8</span>
+    <b>Memo</b><span>${inv.memo}</span>
+    <b>Deadline</b><span>${new Date(Number(inv.deadline)*1000).toLocaleString("id-ID")} (${left > 0 ? "sisa " + Math.floor(left/3600) + " jam" : "lewat"})</span>
+    <b>Dibayar</b><span>${inv.paidAt ? new Date(Number(inv.paidAt)*1000).toLocaleString("id-ID") : "—"}</span>
+    <b>Terkirim</b><span>${inv.delivered ? "Ya (merchant menandai delivered)" : "Belum"}</span>
+    <b>Refund?</b><span>${inv.refundRequested ? "Diminta — payer bisa klaim setelah " + new Date((Number(inv.refundRequestedAt)+REFUND_WINDOW)*1000).toLocaleString("id-ID") : "Tidak"}</span>
+  </div>`;
+  renderActions(id, inv, st);
+}
+
+function renderActions(id, inv, st) {
+  const box = $("actions"); box.innerHTML = "";
+  if (!signer) { box.innerHTML = '<p class="mut">Connect wallet untuk aksi.</p>'; return; }
+  const mk = (label, fn, ghost) => { const b = document.createElement("button"); b.textContent = label; if (ghost) b.className = "ghost"; b.onclick = async () => { try { log(label + " …"); const tx = await fn(); log("tx: " + tx.hash); await tx.wait(); log(label + " ✓"); loadInvoice(); } catch (e) { log("GAGAL: " + (e.shortMessage || e.message)); } }; box.appendChild(b); };
+  if (st === "Open") {
+    mk("Approve + Bayar", async () => {
+      const ok = await token.allowance(account, PAYLINK);
+      if (ok < inv.amount) { const t1 = await token.approve(PAYLINK, inv.amount); await t1.wait(); log("approve ✓"); }
+      return paylink.pay(id);
+    });
+    mk("Bayar gasless (tanda tangan saja)", async () => {
+      const nonce = await paylink.authorizationNonce(id);
+      const net = await provider.getNetwork();
+      const domain = { name: "tUSD8", version: "2", chainId: net.chainId, verifyingContract: TUSD8 };
+      const types = { ReceiveWithAuthorization: [
+        { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" } ] };
+      const value = { from: account, to: PAYLINK, value: inv.amount, validAfter: 0, validBefore: nowSec()+3600, nonce };
+      const sig = await signer.signTypedData(domain, types, value);
+      const { v, r, s } = ethers.Signature.from(sig);
+      log("Tanda tangan EIP-3009 dibuat — submit sebagai relayer…");
+      return paylink.payWithAuthorization(id, account, 0, nowSec()+3600, v, r, s);
+    }, true);
+    if (account && (account.toLowerCase() === inv.creator.toLowerCase() || account.toLowerCase() === inv.payee.toLowerCase()))
+      mk("Batalkan invoice", () => paylink.cancel(id), true);
+  }
+  if (st === "Paid") {
+    if (account && account.toLowerCase() === inv.payer.toLowerCase()) {
+      mk("Konfirmasi terima (lepas escrow)", () => paylink.confirmReceipt(id));
+      if (!inv.refundRequested) mk("Minta refund", () => paylink.requestRefund(id), true);
+      else if (nowSec() > Number(inv.refundRequestedAt) + REFUND_WINDOW) mk("Klaim refund (merchant diam)", () => paylink.claimRefund(id));
+    }
+    if (account && account.toLowerCase() === inv.payee.toLowerCase()) {
+      mk("Tandai delivered", () => paylink.markDelivered(id), true);
+      if (inv.refundRequested) mk("Setujui refund", () => paylink.approveRefund(id), true);
+      if (nowSec() > Number(inv.paidAt) + CONFIRM_WINDOW) mk("Klaim escrow (pembeli diam 3 hari)", () => paylink.claimAfterTimeout(id));
+    }
+  }
+}
+
+$("loadBtn").onclick = loadInvoice;
+refreshNet();
+if (qs.get("invoice")) { $("invoiceId").value = qs.get("invoice"); loadInvoice(); }
+if (qs.get("paylink")) { PAYLINK = qs.get("paylink"); refreshNet(); }
+</script>
+</body>
+</html>
