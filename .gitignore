@@ -1,0 +1,10 @@
+lib/
+contracts/out/
+contracts/cache/
+node_modules/
+demo/node_modules/
+demo/last-run.json
+starter-kit/
+.env
+.env.local
+*.log
